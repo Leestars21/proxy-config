@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod design;
+mod nodes;
+mod preview;
 const PAGES: [&str; 6] = [
     "订阅来源",
     "节点管理",
@@ -34,6 +37,7 @@ struct SourceRow {
     count: usize,
     status: String,
     traffic: String,
+    checked: String,
     expiry: String,
 }
 #[derive(Clone)]
@@ -115,6 +119,7 @@ pub struct ProxyApp {
     source_rows: Vec<SourceRow>,
     nodes: Vec<NodeRow>,
     visible: Vec<usize>,
+    visible_ids: BTreeSet<String>,
     selected_sources: BTreeSet<String>,
     selected_nodes: BTreeSet<String>,
     selected_group: Option<String>,
@@ -139,6 +144,9 @@ pub struct ProxyApp {
     probe_open: bool,
     probe_front: String,
     probe_limit: usize,
+    routes: bool,
+    settings_tab: u8,
+    draft: preview::DraftPreview,
     probe_retry_failed: bool,
 }
 
@@ -182,11 +190,19 @@ fn generation_status(generation: &Value, revision: &str) -> &'static str {
     }
 }
 fn label(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add(egui::Label::new(text.into()).truncate());
+    let value = text.into();
+    ui.add(egui::Label::new(&value).truncate())
+        .on_hover_text(value);
 }
 fn field(ui: &mut egui::Ui, value: &mut Value, key: &str, title: &str) {
     ui.horizontal(|ui| {
-        ui.label(title);
+        ui.allocate_ui_with_layout(
+            egui::vec2(175., 30.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(title);
+            },
+        );
         let mut input = text(value, key);
         if ui
             .add(TextEdit::singleline(&mut input).desired_width(320.0))
@@ -211,7 +227,13 @@ fn number(ui: &mut egui::Ui, value: &mut Value, key: &str, title: &str, min: u64
 fn choice(ui: &mut egui::Ui, value: &mut Value, key: &str, title: &str, options: &[(&str, &str)]) {
     let mut selected = text(value, key);
     ui.horizontal(|ui| {
-        ui.label(title);
+        ui.allocate_ui_with_layout(
+            egui::vec2(175., 30.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(title);
+            },
+        );
         egui::ComboBox::from_id_salt((title, key))
             .selected_text(
                 options
@@ -306,23 +328,7 @@ fn row_matches_availability(node: &NodeRow, filter: &str) -> bool {
 
 impl ProxyApp {
     pub fn new(cc: &eframe::CreationContext<'_>, root: PathBuf, demo: bool) -> Self {
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.spacing.item_spacing = egui::vec2(9.0, 8.0);
-        style.spacing.button_padding = egui::vec2(13.0, 7.0);
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, egui::FontId::proportional(15.0));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Heading, egui::FontId::proportional(26.0));
-        style.visuals = egui::Visuals::light();
-        style.visuals.panel_fill = Color32::from_rgb(245, 247, 250);
-        style.visuals.selection.bg_fill = Color32::from_rgb(210, 236, 230);
-        style.visuals.selection.stroke.color = Color32::from_rgb(20, 52, 46);
-        cc.egui_ctx.set_style(style);
+        design::setup(&cc.egui_ctx, false);
         let mut fonts = egui::FontDefinitions::default();
         for path in [
             r"C:\Windows\Fonts\msyh.ttc",
@@ -371,6 +377,7 @@ impl ProxyApp {
             source_rows: Vec::new(),
             nodes: Vec::new(),
             visible: Vec::new(),
+            visible_ids: Default::default(),
             selected_sources: BTreeSet::new(),
             selected_nodes: BTreeSet::new(),
             selected_group: None,
@@ -395,6 +402,9 @@ impl ProxyApp {
             probe_open: false,
             probe_front: "前置节点选择".into(),
             probe_limit: 12,
+            routes: false,
+            settings_tab: 0,
+            draft: Default::default(),
             probe_retry_failed: false,
         };
         app.start(Job::Load, &cc.egui_ctx);
@@ -564,8 +574,8 @@ impl ProxyApp {
                     .unwrap_or(0)
                     .saturating_add(metadata["download"].as_u64().unwrap_or(0));
                 let status = match s["status"].as_str().unwrap_or("") {
-                    "ok" => "有效",
-                    "stale" => "失败 · 保留缓存",
+                    "ok" => "更新成功",
+                    "stale" => "更新失败 · 沿用缓存",
                     "unavailable" => "无有效缓存",
                     _ => "待更新",
                 };
@@ -589,12 +599,17 @@ impl ProxyApp {
                             format!(" · {}", known_error(&error))
                         }
                     ),
+                    checked: text(s, "checked_at")
+                        .get(..16)
+                        .filter(|v| v.chars().all(|c| c.is_ascii_digit() || "-T: ".contains(c)))
+                        .map(|v| v.replace('T', " "))
+                        .unwrap_or_else(|| "暂无时间".into()),
                     traffic: metadata["total"]
                         .as_u64()
                         .map(|total| {
                             format!(
-                                "{:.1} / {:.1} GB",
-                                used as f64 / 1073741824.0,
+                                "{:.1} / {:.1} GiB",
+                                total.saturating_sub(used) as f64 / 1073741824.0,
                                 total as f64 / 1073741824.0
                             )
                         })
@@ -683,6 +698,11 @@ impl ProxyApp {
                 }
             })
             .collect();
+        let ids: BTreeSet<_> = self.nodes.iter().map(|n| n.id.as_str()).collect();
+        self.selected_nodes.retain(|id| ids.contains(id.as_str()));
+        self.selected_sources
+            .retain(|id| self.source_rows.iter().any(|s| s.id == *id));
+        self.draft = Default::default();
         self.filter_nodes();
     }
     fn filter_nodes(&mut self) {
@@ -716,53 +736,19 @@ impl ProxyApp {
         if self.sort_desc {
             self.visible.reverse();
         }
+        self.visible_ids = self
+            .visible
+            .iter()
+            .map(|i| self.nodes[*i].id.clone())
+            .collect();
         self.filter_changed = None;
     }
-    fn sidebar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("navigation")
-            .exact_width(182.0)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(24, 37, 56))
-                    .inner_margin(16.0),
-            )
-            .show(ctx, |ui| {
-                ui.visuals_mut().override_text_color = Some(Color32::from_rgb(218, 228, 238));
-                ui.add_space(16.0);
-                ui.label(RichText::new("Proxy Config").size(22.0).strong());
-                ui.label("本地代理配置管理");
-                ui.add_space(25.0);
-                for (index, page) in PAGES.iter().enumerate() {
-                    let button = egui::Button::new(RichText::new(*page).size(16.0)).fill(
-                        if index == self.page {
-                            Color32::from_rgb(43, 65, 86)
-                        } else {
-                            Color32::TRANSPARENT
-                        },
-                    );
-                    if ui.add_sized([150.0, 43.0], button).clicked() {
-                        self.page = index;
-                    }
-                    ui.add_space(4.0);
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.label(if self.demo {
-                        "虚构演示 · 无网络"
-                    } else {
-                        "独立运行 · 本机 DPAPI"
-                    });
-                    ui.label("2.0 · Rust");
-                });
-            });
-    }
     fn source_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label("来源独立于原客户端；更新失败保留最近有效缓存。");
         ui.add_space(12.0);
         let busy = self.task.is_some();
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("添加来源").clicked() {
+                if design::primary(ui, "添加来源").clicked() {
                     self.source_editor = Some(SourceEditor {
                         id: None,
                         name: String::new(),
@@ -781,19 +767,20 @@ impl ProxyApp {
                     self.start(Job::Update(None), ctx);
                 }
                 let selected = self.selected_sources.iter().next().cloned();
-                if ui
-                    .add_enabled(selected.is_some(), egui::Button::new("更新所选"))
-                    .clicked()
-                {
+                if selected.is_none() {
+                    return;
+                }
+                if ui.button("更新所选").clicked() {
                     self.start(
                         Job::Update(Some(self.selected_sources.iter().cloned().collect())),
                         ctx,
                     );
                 }
-                if ui
-                    .add_enabled(selected.is_some(), egui::Button::new("编辑"))
-                    .clicked()
-                {
+                if self.selected_sources.len() > 1 {
+                    ui.label(format!("已选 {} 个来源", self.selected_sources.len()));
+                    return;
+                }
+                if ui.button("编辑").clicked() {
                     if let Some(s) = array(&self.workspace["sources"])
                         .iter()
                         .find(|s| Some(text(s, "id")) == selected)
@@ -834,377 +821,82 @@ impl ProxyApp {
             });
         });
         ui.add_space(12.0);
+
+        if self.source_rows.is_empty() {
+            ui.label(if busy {
+                "正在读取来源…"
+            } else {
+                "添加订阅、本地 YAML 或独立节点，也可以从客户端导入。"
+            });
+            return;
+        }
         TableBuilder::new(ui)
+            .id_salt("sources")
             .striped(true)
-            .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .columns(Column::auto(), 2)
-            .column(Column::remainder().at_least(130.0))
-            .columns(Column::auto(), 5)
-            .header(32.0, |mut header| {
+            .column(Column::exact(26.))
+            .column(Column::remainder().clip(true))
+            .column(Column::exact(55.))
+            .column(Column::exact(174.))
+            .column(Column::exact(136.))
+            .column(Column::exact(102.))
+            .header(36., |mut h| {
                 for title in [
-                    "选择",
-                    "启用",
-                    "机场 / 来源",
-                    "方式",
+                    "",
+                    "来源",
                     "节点",
-                    "更新状态",
-                    "用量 / 总量",
-                    "有效期",
+                    "更新状态 / 时间 (UTC)",
+                    "剩余 / 总流量",
+                    "到期日期",
                 ] {
-                    header.col(|ui| {
+                    h.col(|ui| {
                         ui.strong(title);
                     });
                 }
             })
             .body(|body| {
-                body.rows(34.0, self.source_rows.len(), |mut row| {
+                body.rows(60., self.source_rows.len(), |mut row| {
                     let s = &self.source_rows[row.index()];
+                    let mut checked = self.selected_sources.contains(&s.id);
+                    row.set_selected(checked);
                     row.col(|ui| {
-                        let mut selected = self.selected_sources.contains(&s.id);
-                        if ui.checkbox(&mut selected, "").changed() {
-                            if selected {
+                        if ui.checkbox(&mut checked, "").changed() {
+                            if checked {
                                 self.selected_sources.insert(s.id.clone());
                             } else {
                                 self.selected_sources.remove(&s.id);
                             }
                         }
                     });
+                    let kind = match s.kind.as_str() {
+                        "file" => "本地 YAML",
+                        "node" => "独立节点",
+                        _ => "订阅 URL",
+                    };
                     row.col(|ui| {
-                        label(ui, if s.enabled { "是" } else { "否" });
-                    });
-                    row.col(|ui| {
-                        label(ui, &s.name);
-                    });
-                    row.col(|ui| {
-                        label(
+                        design::stacked(
                             ui,
-                            match s.kind.as_str() {
-                                "file" => "本地 YAML",
-                                "node" => "独立节点",
-                                _ => "订阅 URL",
-                            },
-                        );
-                    });
-                    row.col(|ui| {
-                        label(ui, s.count.to_string());
-                    });
-                    row.col(|ui| {
-                        label(ui, &s.status);
-                    });
-                    row.col(|ui| {
-                        label(ui, &s.traffic);
-                    });
-                    row.col(|ui| {
-                        label(ui, &s.expiry);
-                    });
-                });
-            });
-    }
-    fn node_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label("标注地区、入口地区和实际出口分别展示；线路属性仅表示机场标注。");
-        let busy = self.task.is_some();
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("全选当前筛选").clicked() {
-                for i in &self.visible {
-                    self.selected_nodes.insert(self.nodes[*i].id.clone());
-                }
-            }
-            if ui.button("清除选择").clicked() {
-                self.selected_nodes.clear();
-            }
-            ui.add_enabled_ui(!busy && !self.selected_nodes.is_empty(), |ui| {
-                let ids: Vec<String> = self.selected_nodes.iter().cloned().collect();
-                if ui.button("批量排除").clicked() {
-                    self.start(Job::EditNodes(ids.clone(), json!({"exclude":true})), ctx);
-                }
-                if ui.button("恢复启用").clicked() {
-                    self.start(
-                        Job::EditNodes(ids.clone(), json!({"exclude":false,"enabled":true})),
-                        ctx,
-                    );
-                }
-                if ui.button("名称 / 地区").clicked() {
-                    let node = self.nodes.iter().find(|n| Some(&n.id) == ids.first());
-                    self.node_editor = Some(NodeEditor {
-                        ids: ids.clone(),
-                        name: if ids.len() == 1 {
-                            node.map(|n| n.name.clone()).unwrap_or_default()
-                        } else {
-                            String::new()
-                        },
-                        region: node.map(|n| n.region.clone()).unwrap_or("UNKNOWN".into()),
-                    });
-                }
-                if ui.button("加入固定组").clicked() {
-                    let mut value = model::new_group("我的固定节点", "select");
-                    value["mode"] = json!("fixed");
-                    value["node_ids"] = json!(ids);
-                    self.group_editor = Some(GroupEditor {
-                        value,
-                        tab: 1,
-                        search: String::new(),
-                    });
-                }
-                if ui.button("独立副本").clicked() {
-                    self.confirmation = Some(Confirmation::Clone(ids));
-                }
-            });
-            if ui
-                .add_enabled(!busy, egui::Button::new("检测完整路径"))
-                .clicked()
-            {
-                self.probe_open = true;
-            }
-        });
-        ui.add_space(8.0);
-        let mut changed = false;
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("source_filter")
-                .selected_text(
-                    self.source_rows
-                        .iter()
-                        .find(|s| s.id == self.filter_source)
-                        .map(|s| s.name.as_str())
-                        .unwrap_or("全部机场"),
-                )
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.filter_source, String::new(), "全部机场")
-                        .changed();
-                    for s in &self.source_rows {
-                        changed |= ui
-                            .selectable_value(&mut self.filter_source, s.id.clone(), &s.name)
-                            .changed();
-                    }
-                });
-            egui::ComboBox::from_id_salt("region_filter")
-                .selected_text(
-                    model::REGIONS
-                        .iter()
-                        .find(|r| r.0 == self.filter_region)
-                        .map(|r| r.1)
-                        .unwrap_or(if self.filter_region.is_empty() {
-                            "全部地区"
-                        } else {
-                            self.filter_region.as_str()
-                        }),
-                )
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.filter_region, String::new(), "全部地区")
-                        .changed();
-                    for (id, name) in model::REGIONS {
-                        changed |= ui
-                            .selectable_value(&mut self.filter_region, id.to_string(), *name)
-                            .changed();
-                    }
-                    let extra: BTreeSet<&str> = self
-                        .nodes
-                        .iter()
-                        .map(|n| n.region.as_str())
-                        .filter(|id| !model::REGIONS.iter().any(|(known, _)| known == id))
-                        .collect();
-                    for id in extra {
-                        changed |= ui
-                            .selectable_value(&mut self.filter_region, id.to_owned(), id)
-                            .changed();
-                    }
-                });
-            egui::ComboBox::from_id_salt("protocol_filter")
-                .selected_text(if self.filter_protocol.is_empty() {
-                    "全部协议"
-                } else {
-                    &self.filter_protocol
-                })
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.filter_protocol, String::new(), "全部协议")
-                        .changed();
-                    let protocols: BTreeSet<&str> =
-                        self.nodes.iter().map(|n| n.protocol.as_str()).collect();
-                    for p in protocols {
-                        changed |= ui
-                            .selectable_value(&mut self.filter_protocol, p.to_owned(), p)
-                            .changed();
-                    }
-                });
-            egui::ComboBox::from_id_salt("availability_filter")
-                .selected_text(match self.filter_status.as_str() {
-                    "single" => "已验证单跳",
-                    "chain" => "已验证链式",
-                    "excluded" => "已排除",
-                    "unmeasured" => "未检测",
-                    _ => "全部状态",
-                })
-                .show_ui(ui, |ui| {
-                    for (id, title) in [
-                        ("all", "全部状态"),
-                        ("unmeasured", "未检测"),
-                        ("single", "已验证单跳"),
-                        ("chain", "已验证链式"),
-                        ("excluded", "已排除"),
-                    ] {
-                        changed |= ui
-                            .selectable_value(&mut self.filter_status, id.to_string(), title)
-                            .changed();
-                    }
-                });
-            egui::ComboBox::from_id_salt("line_filter")
-                .selected_text(if self.filter_line.is_empty() {
-                    "全部线路标注"
-                } else {
-                    &self.filter_line
-                })
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.filter_line, String::new(), "全部线路标注")
-                        .changed();
-                    for (id, title) in [
-                        ("residential", "住宅标注"),
-                        ("native_ip", "原生标注"),
-                        ("transit_route", "中转标注"),
-                        ("dedicated_route", "专线标注"),
-                    ] {
-                        changed |= ui
-                            .selectable_value(&mut self.filter_line, id.to_string(), title)
-                            .changed();
-                    }
-                });
-            if ui
-                .add(
-                    TextEdit::singleline(&mut self.search)
-                        .hint_text("搜索名称或机场")
-                        .desired_width(180.0),
-                )
-                .changed()
-            {
-                self.filter_changed = Some(Instant::now());
-                ctx.request_repaint_after(Duration::from_millis(120));
-            }
-        });
-        if changed {
-            self.filter_nodes();
-        }
-        if self
-            .filter_changed
-            .is_some_and(|time| time.elapsed() > Duration::from_millis(100))
-        {
-            self.filter_nodes();
-        }
-        ui.label(format!(
-            "显示 {} / {} 个节点 · 已选 {} 个",
-            self.visible.len(),
-            self.nodes.len(),
-            self.selected_nodes.len()
-        ));
-        let mut sort = None;
-        egui::ScrollArea::horizontal().show(ui, |ui| {
-            TableBuilder::new(ui)
-                .striped(true)
-                .resizable(true)
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::exact(30.0))
-                .column(Column::initial(195.0))
-                .column(Column::initial(125.0))
-                .column(Column::initial(180.0))
-                .columns(Column::initial(82.0), 8)
-                .header(30.0, |mut header| {
-                    for (i, title) in [
-                        "选",
-                        "显示名称",
-                        "机场",
-                        "原始名称",
-                        "标注地区",
-                        "协议",
-                        "单跳",
-                        "链式",
-                        "入口地区",
-                        "单跳出口",
-                        "链式出口",
-                        "启用",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        header.col(|ui| {
-                            if [1, 2, 4, 5].contains(&i) {
-                                if ui.button(*title).clicked() {
-                                    sort = Some(match i {
-                                        2 => 1,
-                                        4 => 2,
-                                        5 => 3,
-                                        _ => 0,
-                                    });
-                                }
+                            &s.name,
+                            &if s.enabled {
+                                kind.to_string()
                             } else {
-                                ui.strong(*title);
-                            }
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(32.0, self.visible.len(), |mut row| {
-                        let n = &self.nodes[self.visible[row.index()]];
-                        row.col(|ui| {
-                            let mut selected = self.selected_nodes.contains(&n.id);
-                            if ui.checkbox(&mut selected, "").changed() {
-                                if selected {
-                                    self.selected_nodes.insert(n.id.clone());
-                                } else {
-                                    self.selected_nodes.remove(&n.id);
-                                }
-                            }
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.name);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.source);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.original);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.region);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.protocol);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.single);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.chain);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.entry);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.exit);
-                        });
-                        row.col(|ui| {
-                            label(ui, &n.chain_exit);
-                        });
-                        row.col(|ui| {
-                            label(ui, if n.enabled { "是" } else { "否" });
-                        });
+                                format!("已停用 · {kind}")
+                            },
+                        )
                     });
-                });
-        });
-        if let Some(column) = sort {
-            self.sort_desc = self.sort_column == column && !self.sort_desc;
-            self.sort_column = column;
-            self.filter_nodes();
-        }
+                    row.col(|ui| label(ui, s.count.to_string()));
+                    row.col(|ui| design::stacked(ui, &s.status, &s.checked));
+                    row.col(|ui| label(ui, &s.traffic));
+                    row.col(|ui| label(ui, &s.expiry));
+                })
+            });
     }
     fn group_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label("固定勾选与动态筛选分别保存；落地“全部”纳入合法未测候选，“已验证”要求当前前置池的完整路径认证。");
         let busy = self.task.is_some();
         let mut action = None;
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("新建组").clicked() {
+                if design::primary(ui, "新建组").clicked() {
                     self.group_editor = Some(GroupEditor {
                         value: model::new_group("新策略组", "select"),
                         tab: 0,
@@ -1219,7 +911,7 @@ impl ProxyApp {
                     ("下移", 3),
                     ("删除", 4),
                 ] {
-                    if ui.add_enabled(selected, egui::Button::new(title)).clicked() {
+                    if selected && ui.button(title).clicked() {
                         action = Some(id);
                     }
                 }
@@ -1239,9 +931,9 @@ impl ProxyApp {
                 for issue in array(&self.validation_issues).iter().take(20) {
                     ui.colored_label(
                         if issue["severity"] == "error" {
-                            Color32::from_rgb(180, 45, 45)
+                            ui.visuals().error_fg_color
                         } else {
-                            Color32::from_rgb(170, 93, 20)
+                            ui.visuals().warn_fg_color
                         },
                         format!(
                             "{}：{}",
@@ -1252,17 +944,62 @@ impl ProxyApp {
                 }
             });
         let groups = array(&self.workspace["groups"]);
+        if let Some(g) = groups
+            .iter()
+            .find(|g| Some(text(g, "id")) == self.selected_group)
+        {
+            let usage = array(&self.workspace["businesses"])
+                .iter()
+                .filter(|b| b["enabled"] != false && b["policy"] == g["name"])
+                .map(|b| sources::public_name(&text(b, "name")))
+                .collect::<Vec<_>>();
+            let front = text(g, "front");
+            let route = match g["connection"].as_str() {
+                Some("chain") => format!(
+                    "前置 {} → 落地候选",
+                    self.nodes
+                        .iter()
+                        .find(|n| n.id == front)
+                        .map(|n| n.name.clone())
+                        .unwrap_or_else(|| sources::public_name(&front))
+                ),
+                Some("native") => "沿用来源拨号依赖".into(),
+                _ => "单跳候选或引用组".into(),
+            };
+            let owner = if usage.is_empty() {
+                "无直接关联业务".into()
+            } else {
+                usage.join("、")
+            };
+            label(
+                ui,
+                format!(
+                    "配置预期：{} → {}  ·  直接关联：{owner}",
+                    sources::public_name(&text(g, "name")),
+                    route
+                ),
+            );
+            design::muted(
+                ui,
+                "实际出口请查看节点管理中的「入口与出口」；引用组是可选项，不代表串联顺序。",
+            );
+        }
         let preview: HashMap<String, &Value> = array(&self.preview)
             .iter()
             .map(|p| (text(p, "id"), p))
             .collect();
         TableBuilder::new(ui)
             .striped(true)
-            .resizable(true)
-            .column(Column::initial(195.0))
-            .columns(Column::auto(), 4)
-            .column(Column::remainder().at_least(130.0))
-            .column(Column::auto())
+            .resizable(false)
+            .id_salt("policies")
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+            .column(Column::remainder().clip(true))
+            .column(Column::exact(72.))
+            .column(Column::exact(86.))
+            .column(Column::exact(70.))
+            .column(Column::exact(40.))
+            .column(Column::remainder().clip(true))
+            .column(Column::exact(37.))
             .header(30.0, |mut header| {
                 for title in [
                     "策略组",
@@ -1294,7 +1031,16 @@ impl ProxyApp {
                         }
                     });
                     row.col(|ui| {
-                        label(ui, text(g, "type"));
+                        label(
+                            ui,
+                            match g["type"].as_str().unwrap_or("") {
+                                "select" => "手动选择",
+                                "url-test" => "自动测速",
+                                "fallback" => "故障转移",
+                                "load-balance" => "负载均衡",
+                                other => other,
+                            },
+                        );
                     });
                     row.col(|ui| {
                         label(
@@ -1330,10 +1076,17 @@ impl ProxyApp {
                             .get(&id)
                             .map(|p| strings(&p["dependencies"]))
                             .unwrap_or_else(|| strings(&g["references"]));
-                        label(ui, dependencies.join(" → "));
+                        label(
+                            ui,
+                            dependencies
+                                .iter()
+                                .map(|v| sources::public_name(v))
+                                .collect::<Vec<_>>()
+                                .join("、"),
+                        );
                     });
                     row.col(|ui| {
-                        label(ui, if g["hidden"] == true { "是" } else { "否" });
+                        label(ui, if g["hidden"] == true { "是" } else { "—" });
                     });
                 });
             });
@@ -1377,12 +1130,15 @@ impl ProxyApp {
         }
     }
     fn business_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label("按顺序匹配；共享策略变化会影响所有引用它的业务，具体节点可作为独立出口。");
+        design::muted(
+            ui,
+            "从上到下匹配，先命中先执行。编辑共享策略会影响其他引用它的业务。",
+        );
         let busy = self.task.is_some();
         let mut action = None;
         ui.add_enabled_ui(!busy,|ui|{ui.horizontal(|ui|{
-            if ui.button("新增业务").clicked(){self.business_editor=Some(BusinessEditor{value:json!({"id":model::identifier("business"),"name":"新业务","enabled":true,"policy":"DIRECT","rules":[]}),rules:String::new()});}
-            for (title,id) in [("编辑",0),("上移",1),("下移",2),("启用 / 禁用",3),("删除",4)]{if ui.add_enabled(self.selected_business.is_some(),egui::Button::new(title)).clicked(){action=Some(id);}}
+            if design::primary(ui,"新增业务").clicked(){self.business_editor=Some(BusinessEditor{value:json!({"id":model::identifier("business"),"name":"新业务","enabled":true,"policy":"DIRECT","rules":[]}),rules:String::new()});}
+            for (title,id) in [("编辑",0),("上移",1),("下移",2),("启用 / 禁用",3),("删除",4)]{if self.selected_business.is_some() && ui.button(title).clicked(){action=Some(id);}}
         });});
         if let Some(action) = action {
             let id = self.selected_business.clone().unwrap();
@@ -1414,18 +1170,43 @@ impl ProxyApp {
         }
         ui.add_space(10.0);
         let businesses = array(&self.workspace["businesses"]);
+        if let Some(b) = businesses
+            .iter()
+            .find(|b| Some(text(b, "id")) == self.selected_business)
+        {
+            let rules = strings(&b["rules"]);
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("匹配规则");
+                ui.label(format!("{} 条", rules.len()));
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("rule_preview")
+                .max_height(82.)
+                .show_rows(ui, 20., rules.len(), |ui, r| {
+                    for i in r {
+                        label(ui, sources::public_name(&rules[i]));
+                    }
+                });
+        }
         TableBuilder::new(ui)
+            .id_salt("business")
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .striped(true)
-            .resizable(true)
+            .resizable(false)
             .column(Column::auto())
-            .column(Column::initial(175.0))
-            .column(Column::initial(195.0))
+            .columns(Column::remainder().clip(true), 2)
             .column(Column::auto())
             .column(Column::remainder())
             .column(Column::auto())
             .header(30.0, |mut header| {
-                for title in ["顺序", "业务", "关联策略", "规则数", "共享影响", "启用"]
-                {
+                for title in [
+                    "顺序",
+                    "业务",
+                    "关联策略",
+                    "规则数",
+                    "共享此策略的其他业务",
+                    "启用",
+                ] {
                     header.col(|ui| {
                         ui.strong(title);
                     });
@@ -1479,48 +1260,46 @@ impl ProxyApp {
             });
     }
     fn configuration_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label("先生成并校验草稿，核对摘要后导出最终配置，再由你在客户端导入和使用。");
+        let stage = self
+            .generation
+            .as_ref()
+            .map(|g| generation_status(g, &self.workspace_fingerprint))
+            .unwrap_or("未生成草稿 · 设置目标客户端和内核后开始");
+        ui.label(egui::RichText::new(stage).size(16.).strong());
         let ready = self
             .generation
             .as_ref()
             .is_some_and(|g| generation_ready(g, &self.workspace_fingerprint));
         ui.add_enabled_ui(self.task.is_none(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("1. 生成并校验").clicked() {
+                if (if ready {
+                    ui.button("1. 生成并校验")
+                } else {
+                    design::primary(ui, "1. 生成并校验")
+                })
+                .clicked()
+                {
                     self.start(Job::Generate, ctx);
                 }
-                if ui
-                    .add_enabled(ready, egui::Button::new("2. 导出配置"))
-                    .clicked()
-                {
+                if ready && design::primary(ui, "2. 导出配置").clicked() {
                     self.start(
                         Job::Export(model::output_directory(&self.workspace, &self.root)),
                         ctx,
                     );
                 }
-                if ui
-                    .add_enabled(ready, egui::Button::new("保存历史版本"))
-                    .clicked()
-                {
+                if ready && ui.button("保存历史版本").clicked() {
                     self.start(Job::Commit, ctx);
                 }
-                if ui
-                    .add_enabled(
-                        self.selected_history.is_some(),
-                        egui::Button::new("回滚所选"),
-                    )
-                    .clicked()
-                {
+                if self.selected_history.is_some() && ui.button("回滚所选").clicked() {
                     self.start(Job::Rollback(self.selected_history.clone().unwrap()), ctx);
                 }
             });
         });
         ui.label(format!(
-            "导出目录：{}（配置直接放在此目录，文件名区分 Rust、目标和版本）",
+            "导出目录：{}",
             model::output_directory(&self.workspace, &self.root).display()
         ));
         if let Some(generation) = &self.generation {
-            ui.strong(generation_status(generation, &self.workspace_fingerprint));
             if let Some(path) = generation["export"]["config_to_import"].as_str() {
                 ui.label(if ready {
                     "客户端应导入的最终文件："
@@ -1574,7 +1353,7 @@ impl ProxyApp {
                     if let Some(revision) = g["revision"].as_str() {
                         if revision != self.workspace_fingerprint {
                             ui.colored_label(
-                                Color32::from_rgb(170, 93, 20),
+                                ui.visuals().warn_fg_color,
                                 "编辑内容已变化，必须重新生成",
                             );
                         }
@@ -1599,7 +1378,7 @@ impl ProxyApp {
                     }
                     for error in array(&v["errors"]) {
                         ui.colored_label(
-                            Color32::from_rgb(180, 45, 45),
+                            ui.visuals().error_fg_color,
                             error.as_str().unwrap_or("validation_error"),
                         );
                     }
@@ -1616,15 +1395,20 @@ impl ProxyApp {
                     }
                 } else {
                     ui.label(
-                        "尚未生成。请在设置中选择目标客户端和已安装内核，再点击“1. 生成并校验”；核对后点击“2. 导出配置”才会写入 output。",
+                        "校验通过后才可导出。导出不会自动切换客户端配置。",
                     );
                 }
             });
         ui.separator();
         ui.strong("历史版本");
+        if array(&self.history).is_empty() {
+            design::muted(ui, "暂无历史版本。校验通过后可单独保存。");
+            return;
+        }
         TableBuilder::new(ui)
             .striped(true)
-            .column(Column::initial(230.0))
+            .id_salt("history")
+            .column(Column::remainder().clip(true))
             .columns(Column::auto(), 4)
             .header(30.0, |mut header| {
                 for title in ["版本", "目标", "策略组", "规则", "保存时间"] {
@@ -1661,86 +1445,95 @@ impl ProxyApp {
             });
     }
     fn settings_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label("客户端未运行时仍可编辑和导出；仅使用已安装内核进行限时独立校验。");
+        ui.horizontal(|ui| {
+            for (i, t) in ["生成与导出", "客户端", "本地工作区"].iter().enumerate() {
+                ui.selectable_value(&mut self.settings_tab, i as u8, *t);
+            }
+        });
+        ui.separator();
         let mut save = false;
         let mut discover = false;
         let before = self.workspace["settings"].clone();
         ui.add_enabled_ui(self.task.is_none(), |ui| {
-            choice(
-                ui,
-                &mut self.workspace["settings"],
-                "target",
-                "目标客户端",
-                &[
-                    ("mihomo", "通用 Mihomo"),
-                    ("flclash", "FlClash"),
-                    ("verge", "Clash Verge Rev"),
-                ],
-            );
-            field(
-                ui,
-                &mut self.workspace["settings"],
-                "core_path",
-                "校验内核路径",
-            );
-            if ui.button("选择内核 EXE").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("内核", &["exe"])
-                    .pick_file()
-                {
-                    self.workspace["settings"]["core_path"] = json!(path.to_string_lossy());
-                    self.dirty = true;
+            if self.settings_tab == 0 {
+                choice(
+                    ui,
+                    &mut self.workspace["settings"],
+                    "target",
+                    "目标客户端",
+                    &[
+                        ("mihomo", "通用 Mihomo"),
+                        ("flclash", "FlClash"),
+                        ("verge", "Clash Verge Rev"),
+                    ],
+                );
+                field(
+                    ui,
+                    &mut self.workspace["settings"],
+                    "core_path",
+                    "校验内核路径",
+                );
+                if ui.button("选择内核 EXE").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("内核", &["exe"])
+                        .pick_file()
+                    {
+                        self.workspace["settings"]["core_path"] = json!(path.to_string_lossy());
+                        self.dirty = true;
+                    }
+                }
+                field(
+                    ui,
+                    &mut self.workspace["settings"],
+                    "output_dir",
+                    "导出目录（留空使用 output）",
+                );
+                if ui.button("选择导出目录").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_directory(model::output_directory(&self.workspace, &self.root))
+                        .pick_folder()
+                    {
+                        self.workspace["settings"]["output_dir"] = json!(path.to_string_lossy());
+                    }
                 }
             }
-            field(
-                ui,
-                &mut self.workspace["settings"],
-                "output_dir",
-                "导出目录（留空使用 output）",
-            );
-            if ui.button("选择导出目录").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_directory(model::output_directory(&self.workspace, &self.root))
-                    .pick_folder()
-                {
-                    self.workspace["settings"]["output_dir"] = json!(path.to_string_lossy());
+            if self.settings_tab == 1 {
+                let original = &self.workspace["settings"]["config_dirs"];
+                let mut dirs = if original.is_object() {
+                    original.clone()
+                } else {
+                    json!({})
+                };
+                let was = dirs.clone();
+                field(ui, &mut dirs, "flclash", "FlClash 配置目录");
+                field(ui, &mut dirs, "verge", "Verge 配置目录");
+                if dirs != was {
+                    self.workspace["settings"]["config_dirs"] = dirs;
                 }
             }
-            if !self.workspace["settings"]["config_dirs"].is_object() {
-                self.workspace["settings"]["config_dirs"] = json!({});
-            }
-            field(
-                ui,
-                &mut self.workspace["settings"]["config_dirs"],
-                "flclash",
-                "FlClash 配置目录",
-            );
-            field(
-                ui,
-                &mut self.workspace["settings"]["config_dirs"],
-                "verge",
-                "Verge 配置目录",
-            );
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
-                if ui.button("保存设置").clicked() {
-                    save = true;
-                }
-                if ui.button("自动发现客户端").clicked() {
-                    discover = true;
-                }
-            });
-            ui.separator();
-            ui.strong("工作区迁移");
-            ui.label(
-                "选择旧版 workspace.dat 所在目录，只在本机读取；旧文件保留，当前工作区先备份。",
-            );
-            if ui.button("导入旧版工作区").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title("选择旧版 DPAPI 工作区目录")
-                    .pick_folder()
-                {
-                    self.start(Job::ImportWorkspace(path), ctx);
+            if self.settings_tab != 2 {
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if design::primary(ui, "保存设置").clicked() {
+                        save = true;
+                    }
+                    if self.settings_tab == 1 && ui.button("自动发现客户端").clicked() {
+                        discover = true;
+                    }
+                });
+                ui.separator();
+            } else {
+                ui.strong("工作区迁移");
+                ui.label(
+                    "选择旧版 workspace.dat 所在目录，只在本机读取；旧文件保留，当前工作区先备份。",
+                );
+                if ui.button("导入旧版工作区").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("选择旧版 DPAPI 工作区目录")
+                        .pick_folder()
+                    {
+                        self.start(Job::ImportWorkspace(path), ctx);
+                    }
                 }
             }
         });
@@ -1757,8 +1550,13 @@ impl ProxyApp {
             self.start(Job::Discover, ctx);
         }
         ui.add_space(18.0);
-        ui.label(format!("当前独立工作区：{}", self.root.display()));
-        ui.label("订阅、节点和凭据整体使用 Windows 用户 DPAPI 保存。导出 YAML 包含连接凭据，作为私人文件保管。");
+        if self.settings_tab == 2 {
+            ui.label(format!("当前独立工作区：{}", self.root.display()));
+            ui.label("订阅、节点和凭据整体使用 Windows 用户 DPAPI 保存。导出 YAML 包含连接凭据，作为私人文件保管。");
+        }
+        if self.settings_tab != 1 {
+            return;
+        }
         let mut detected_core = None;
         for c in array(&self.clients) {
             ui.horizontal(|ui| {
@@ -1807,6 +1605,7 @@ impl ProxyApp {
         .open(&mut open)
         .collapsible(false)
         .default_width(610.0)
+        .vscroll(true)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label("机场名称");
@@ -1891,7 +1690,7 @@ impl ProxyApp {
         egui::Window::new("策略组编辑").id(egui::Id::new("group_editor")).open(&mut open).collapsible(false).default_width(780.0).show(ctx,|ui|{
             ui.horizontal(|ui|{for (i,title) in ["基本与筛选","成员与依赖","链式与高级"].iter().enumerate(){ui.selectable_value(&mut editor.tab,i as u8,*title);}});
             ui.separator();
-            egui::ScrollArea::vertical().max_height(535.0).show(ui,|ui|{
+            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-278.).clamp(170.,510.)).show(ui,|ui|{
                 match editor.tab {
                     0=>{
                         field(ui,&mut editor.value,"name","策略组名称");field(ui,&mut editor.value,"icon","图标 URL");
@@ -1900,7 +1699,7 @@ impl ProxyApp {
                         choice(ui,&mut editor.value,"mode","节点导入",&[("dynamic","动态筛选"),("fixed","固定勾选")]);
                         let mut hidden=editor.value["hidden"]==true;if ui.checkbox(&mut hidden,"在客户端隐藏此辅助组").changed(){editor.value["hidden"]=json!(hidden);}
                         if !editor.value["filter"].is_object(){editor.value["filter"]=json!({});}
-                        ui.separator();ui.strong("动态筛选条件");
+                        if editor.value["mode"]=="fixed"{ui.label("在「成员与依赖」中勾选固定节点。");}else{ui.separator();ui.strong("动态筛选条件");
                         ui.horizontal_wrapped(|ui|{for (id,name) in model::REGIONS{member(ui,&mut editor.value["filter"],"regions",id,name);}});
                         let mut extra_regions=strings(&editor.value["filter"]["regions"]).into_iter()
                             .filter(|id|!model::REGIONS.iter().any(|(known,_)|*known==id)).collect::<Vec<_>>().join(",");
@@ -1913,10 +1712,10 @@ impl ProxyApp {
                         let mut protocols=strings(&editor.value["filter"]["protocols"]).join(",");ui.horizontal(|ui|{ui.label("协议（逗号分隔）");if ui.text_edit_singleline(&mut protocols).changed(){editor.value["filter"]["protocols"]=json!(protocols.split(',').map(str::trim).filter(|p|!p.is_empty()).collect::<Vec<_>>());}});
                         field(ui,&mut editor.value["filter"],"search","名称包含");field(ui,&mut editor.value["filter"],"regex","名称正则");
                         choice(ui,&mut editor.value["filter"],"availability","可用性",&[("all","全部"),("passed","对应连接已验证"),("failed","对应连接失败"),("unmeasured","未检测")]);
-                        field(ui,&mut editor.value["filter"],"line","机场线路标注关键词");
+                        field(ui,&mut editor.value["filter"],"line","机场线路标注关键词");}
                     }
                     1=>{
-                        ui.strong("固定节点（新节点不会自动覆盖固定选择）");
+                        if editor.value["mode"]=="fixed"{ui.strong("固定节点（更新后保留原选择）");
                         ui.add(TextEdit::singleline(&mut editor.search).hint_text("搜索成员").desired_width(400.0));
                         let query=editor.search.to_lowercase();let rows:Vec<&NodeRow>=self.nodes.iter().filter(|n|n.search.contains(&query)).collect();
                         egui::ScrollArea::vertical().id_salt("fixed_members").max_height(205.0).show_rows(ui,29.0,rows.len(),|ui,range|{
@@ -1924,20 +1723,20 @@ impl ProxyApp {
                         });
                         let present:BTreeSet<&str>=self.nodes.iter().map(|n|n.id.as_str()).collect();
                         let missing=strings(&editor.value["node_ids"]).iter().filter(|id|!present.contains(id.as_str())).count();
-                        if missing>0{ui.colored_label(Color32::from_rgb(175,95,20),format!("有 {missing} 个固定 ID 当前缺失，仍保留原选择")); }
-                        ui.separator();ui.strong("引用其他组或 DIRECT / REJECT");
+                        if missing>0{ui.colored_label(ui.visuals().warn_fg_color,format!("有 {missing} 个固定 ID 当前缺失，仍保留原选择")); }
+                        }ui.separator();ui.strong("引用其他组或 DIRECT / REJECT");
                         member(ui,&mut editor.value,"references","DIRECT","DIRECT");member(ui,&mut editor.value,"references","REJECT","REJECT");
                         for g in array(&self.workspace["groups"]){if g["id"]!=editor.value["id"]{let name=text(g,"name");member(ui,&mut editor.value,"references",&name,&sources::public_name(&name));}}
-                        ui.separator();ui.label(format!("当前依赖：{} → {}",sources::public_name(&text(&editor.value,"name")),strings(&editor.value["references"]).join(" → ")));
+                        ui.separator();ui.label(format!("当前依赖：{} → {}",sources::public_name(&text(&editor.value,"name")),strings(&editor.value["references"]).iter().map(|s|sources::public_name(s)).collect::<Vec<_>>().join("、")));
                     }
                     _=>{
-                        ui.strong("自定义链式前置");
+                        if editor.value["connection"]=="chain"{ui.strong("自定义链式前置");
                         let mut front=text(&editor.value,"front");
                         egui::ComboBox::from_id_salt("chain_front").selected_text(self.nodes.iter().find(|n|n.id==front).map(|n|n.name.clone()).unwrap_or_else(||sources::public_name(&front))).show_ui(ui,|ui|{
                             for g in array(&self.workspace["groups"]){if g["connection"].as_str().unwrap_or("single")=="single"&&g["id"]!=editor.value["id"]{let name=text(g,"name");ui.selectable_value(&mut front,name.clone(),sources::public_name(&name));}}
                             for n in &self.nodes{ui.selectable_value(&mut front,n.id.clone(),format!("{} · {}",n.name,n.source));}
                         });editor.value["front"]=json!(front);
-                        ui.label("落地地区由筛选条件指定。“全部”包含合法未测候选；“对应连接已验证”要求当前前置池的完整路径认证。导出使用独立链式副本。");
+                        ui.label("落地地区由筛选条件指定。“全部”包含合法未测候选；“对应连接已验证”要求当前前置池的完整路径认证。导出使用独立链式副本。");}else if editor.value["connection"]=="native"{ui.label("原生链式保留来源的拨号依赖，不另设前置。");}
                         field(ui,&mut editor.value,"test_url","测速地址");
                         number(ui,&mut editor.value,"interval","周期（秒）",0,86400);
                         number(ui,&mut editor.value,"timeout","超时（毫秒）",1,120000);
@@ -1977,7 +1776,9 @@ impl ProxyApp {
                     }
                 }
             });
-            ui.separator();if ui.add_enabled(self.task.is_none(),egui::Button::new("保存策略组")).clicked(){submit=true;}
+            ui.separator();self.draft.refresh(self.revision,&self.workspace,&editor.value);
+ self.draft.show(ui,&editor.value,&self.nodes);
+ if ui.add_enabled(self.task.is_none(),egui::Button::new("保存策略组")).clicked(){submit=true;}
         });
         if submit {
             let id = editor.value["id"].clone();
@@ -2010,6 +1811,7 @@ impl ProxyApp {
             .id(egui::Id::new("business_editor"))
             .open(&mut open)
             .default_width(720.0)
+            .vscroll(true)
             .collapsible(false)
             .show(ctx, |ui| {
                 field(ui, &mut editor.value, "name", "业务名称");
@@ -2147,6 +1949,7 @@ impl ProxyApp {
         egui::Window::new("选择客户端来源")
             .open(&mut open)
             .default_width(730.0)
+            .vscroll(true)
             .show(ctx, |ui| {
                 ui.label("仅读取并导入勾选项；原客户端来源保持原样。");
                 egui::ScrollArea::vertical()
@@ -2209,7 +2012,7 @@ impl ProxyApp {
         }
         let mut open = true;
         let mut submit = false;
-        egui::Window::new("本机完整路径检测").open(&mut open).default_width(650.0).show(ctx,|ui|{
+        egui::Window::new("本机完整路径检测").open(&mut open).default_width(650.0).vscroll(true).show(ctx,|ui|{
             egui::ComboBox::from_id_salt("probe_front").selected_text(self.nodes.iter().find(|n|n.id==self.probe_front).map(|n|format!("{} · {}",n.name,n.source)).unwrap_or_else(||sources::public_name(&self.probe_front))).show_ui(ui,|ui|{
                 for g in array(&self.workspace["groups"]){if g["connection"].as_str().unwrap_or("single")=="single"{let name=text(g,"name");ui.selectable_value(&mut self.probe_front,name.clone(),sources::public_name(&name));}}
                 egui::ScrollArea::vertical().max_height(210.0).show_rows(ui,28.0,self.nodes.len(),|ui,range|{for i in range{let n=&self.nodes[i];ui.selectable_value(&mut self.probe_front,n.id.clone(),format!("{} · {}",n.name,n.source));}});
@@ -2283,7 +2086,7 @@ impl eframe::App for ProxyApp {
         self.poll();
         self.sidebar(ctx);
         egui::TopBottomPanel::bottom("task_status")
-            .min_height(38.0)
+            .min_height(34.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(t) = &self.task {
@@ -2299,7 +2102,7 @@ impl eframe::App for ProxyApp {
                         ctx.request_repaint_after(Duration::from_millis(100));
                     } else {
                         label(ui, &self.status);
-                        if self.dirty && ui.button("重试保存").clicked() {
+                        if self.dirty && ui.button("保存更改").clicked() {
                             self.start(Job::Save, ctx);
                         }
                     }
@@ -2309,10 +2112,23 @@ impl eframe::App for ProxyApp {
             .frame(
                 egui::Frame::new()
                     .inner_margin(24.0)
-                    .fill(Color32::from_rgb(245, 247, 250)),
+                    .fill(ctx.style().visuals.panel_fill),
             )
             .show(ctx, |ui| {
-                ui.heading(PAGES[self.page]);
+                ui.horizontal(|ui| {
+                    ui.heading(PAGES[self.page]);
+                    let count = match self.page {
+                        0 => Some(self.source_rows.len()),
+                        1 => Some(self.nodes.len()),
+                        2 => Some(array(&self.workspace["groups"]).len()),
+                        3 => Some(array(&self.workspace["businesses"]).len()),
+                        _ => None,
+                    };
+                    if let Some(n) = count {
+                        design::muted(ui, &format!("{n}"));
+                    }
+                });
+                ui.add_space(4.);
                 ui.add_space(8.0);
                 match self.page {
                     0 => self.source_page(ui, ctx),
@@ -2320,9 +2136,24 @@ impl eframe::App for ProxyApp {
                     2 => self.group_page(ui, ctx),
                     3 => self.business_page(ui, ctx),
                     4 => self.configuration_page(ui, ctx),
-                    _ => self.settings_page(ui, ctx),
+                    _ => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings")
+                            .show(ui, |ui| self.settings_page(ui, ctx));
+                    }
                 }
             });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.memory(|m| m.any_popup_open()) {
+            if self.error.is_some() {
+                self.error = None;
+            } else if self.confirmation.is_some() {
+                self.confirmation = None;
+            } else if self.probe_open {
+                self.probe_open = false;
+            } else if self.client_import {
+                self.client_import = false;
+            }
+        }
         self.source_dialog(ctx);
         self.group_dialog(ctx);
         self.business_dialog(ctx);
@@ -2391,6 +2222,7 @@ mod tests {
             source_rows: Vec::new(),
             nodes: Vec::new(),
             visible: Vec::new(),
+            visible_ids: Default::default(),
             selected_sources: BTreeSet::new(),
             selected_nodes: BTreeSet::new(),
             selected_group: None,
@@ -2415,6 +2247,9 @@ mod tests {
             probe_open: false,
             probe_front: "前置节点选择".into(),
             probe_limit: 12,
+            routes: false,
+            settings_tab: 0,
+            draft: Default::default(),
             probe_retry_failed: false,
         }
     }
@@ -2582,6 +2417,61 @@ mod tests {
             !known_error("https://fictional.invalid/password-token").contains("fictional.invalid")
         );
         assert!(!known_error("fictionalsecretlowercase").contains("fictionalsecretlowercase"));
+    }
+    #[test]
+    fn live_preview_matches_saved_counts_and_preserves_workspace() {
+        let app = app_fixture();
+        let original = app.workspace.clone();
+        let groups = compiler::preview_groups(&original);
+        let mut draft = preview::DraftPreview::default();
+        for (g, expected) in array(&original["groups"]).iter().zip(array(&groups)) {
+            draft.refresh(0, &app.workspace, g);
+            let (count, names, _) = compiler::draft_candidates(&app.workspace, &text(g, "id"));
+            assert_eq!(
+                count + array(&g["references"]).len(),
+                expected["count"].as_u64().unwrap() as usize
+            );
+            assert!(names.len() <= 4);
+        }
+        let mut copy = original.clone();
+        let group = &mut copy["groups"][0];
+        group["references"] = json!([group["name"]]);
+        let (_, _, issues) = compiler::draft_candidates(&copy, &text(&copy["groups"][0], "id"));
+        assert!(issues.iter().any(|s| s.contains("循环")));
+        assert_eq!(original, app.workspace);
+    }
+    #[test]
+    fn opening_settings_preserves_generation_and_does_not_write_client_paths() {
+        let mut app = app_fixture();
+        let before = app.workspace.clone();
+        let revision = app.revision;
+        let ctx = egui::Context::default();
+        for tab in 0..3 {
+            app.settings_tab = tab;
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.settings_page(ui, ctx));
+            });
+        }
+        assert_eq!(app.revision, revision);
+        assert_eq!(app.workspace, before);
+        assert!(!app.dirty);
+    }
+    #[test]
+    fn selected_nodes_survive_filters_but_not_removal() {
+        let mut app = app_fixture();
+        app.rebuild_views();
+        app.selected_nodes = app.nodes.iter().map(|n| n.id.clone()).collect();
+        let count = app.selected_nodes.len();
+        app.filter_region = "JP".into();
+        app.filter_nodes();
+        assert!(!app.visible.is_empty() && app.visible.len() < count);
+        assert_eq!(count, app.selected_nodes.len());
+        assert_eq!(app.visible.len(), app.visible_ids.len());
+        app.selected_nodes.retain(|id| app.visible_ids.contains(id));
+        assert_eq!(app.selected_nodes, app.visible_ids);
+        app.workspace["records"] = json!([]);
+        app.rebuild_views();
+        assert!(app.selected_nodes.is_empty());
     }
     #[test]
     fn filter_sort_only_uses_lightweight_rows() {
