@@ -27,7 +27,7 @@ Proxy Config 是 Windows 桌面订阅管理工具。你可以合并多个来源�
 
 ## 获取与启动
 
-当前仓库处于私有筹备阶段，尚未提供正式 Release 安装包，项目许可证待确定。获得仓库访问权限后，可从源码构建 Windows x64 桌面版。
+源码仓库已公开，尚未提供正式 Release 安装包。项目许可证待确定；公开可见不代表已授予开源许可。你可以按照以下步骤从源码构建 Windows x64 桌面版。
 
 先安装 [Rust MSVC 工具链](https://www.rust-lang.org/tools/install) 和 [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)，然后在仓库根目录打开 PowerShell：
 
