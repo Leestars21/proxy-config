@@ -52,6 +52,13 @@ GNU 构建缓存目录应使用不含中文或空格的路径，以避免原生�
 
 运行依赖由使用者准备：校验需要已安装且兼容的 Mihomo 或 FlClashCore；配置所需 GeoDB 按目标内核要求保存在本机。项目未承诺 Linux 或 macOS 支持，不能仅凭 egui 支持这些平台就标注为可用。
 
+## 桌面设计约定
+
+- 颜色、字号和控件尺寸统一在 `rust-ui/src/ui/design.rs` 管理。默认浅色，正文和按钮 15、辅助信息 14；用间距与层级减少拥挤，不缩字，不用颜色单独传达状态。
+- 核心列优先适配 900 × 560，长名称提供完整悬停提示。表格按需绘制；筛选与选择分离，批量操作前提示隐藏的选择。无对象时不堆叠禁用按钮。
+- 预计路径只解释配置，不能代替实测。策略预览复用编译器的候选判定，不另写一套筛选规则，不暴露订阅与端点。
+- 更改页面后用虚构数据检查默认和最小宽度、深浅主题、长名称、错误与空状态。公开截图只截应用内容，不含个人目录、凭据或真实来源。
+
 ## 代码与验证
 
 保持固定节点 ID、原生拨号依赖、规则优先级、更新失败缓存和历史语义。网络、内核调用与磁盘保存应放在后台任务中，旧任务不能覆盖新编辑。
@@ -72,17 +79,17 @@ python .\scripts\check-repository.py
 
 ## 版本与分发
 
-版本以 `rust-ui/Cargo.toml` 为准，当前为 `2.0.0`。实际已发行版本见 [Releases](https://github.com/Leestars21/proxy-config/releases)。未发布的用户可见变化记录在 [CHANGELOG](../CHANGELOG.md) 的 `Unreleased` 中；发行时归入对应版本，核对标签、日期、兼容性和资产清单。
+版本以 `rust-ui/Cargo.toml` 为准，当前为 `2.1.0`。实际已发行版本见 [Releases](https://github.com/Leestars21/proxy-config/releases)。未发布的用户可见变化记录在 [CHANGELOG](../CHANGELOG.md) 的 `Unreleased` 中；发行时归入对应版本，核对标签、日期、兼容性和资产清单。
 
-首个 Windows x64 便携包使用 `proxy-config-2.0.0-windows-x64.zip`，校验文件为 `SHA256SUMS.txt`。资产应从最终发布源码构建，在独立目录解包后验证启动、虚构配置生成、目标内核校验和显式导出。记录内核版本及验证范围；静态校验、客户端加载和真实网络结果分别说明。未完成的网络验证不能写成通过。
+当前 Windows x64 便携包使用 `proxy-config-2.1.0-windows-x64.zip`，校验文件为 `SHA256SUMS.txt`。资产应从最终发布源码构建，在独立目录解包后验证启动、虚构配置生成、目标内核校验和显式导出。记录内核版本及验证范围；静态校验、客户端加载和真实网络结果分别说明。未完成的网络验证不能写成通过。
 
 上传前检查 ZIP 全部条目、许可证文本和 SHA-256；发布后下载回读，确认哈希与本地一致。已有运行目录和历史发行包不得覆盖或直接作为新版本上传。
 
 正式发行获得授权并完成许可检查后，使用新的空打包目录及固定资产名，并生成同名校验条目：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-rust.ps1 -ExecutablePath C:\proxy-config-build\x86_64-pc-windows-gnu\release\proxy-config.exe -RuntimeLicensesPath build\first-release\gnu-runtime-licenses.txt -RuntimeDirectory build\release-runtime -ArchivePath release\proxy-config-2.0.0-windows-x64.zip
-$asset = Get-Item .\release\proxy-config-2.0.0-windows-x64.zip
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-rust.ps1 -ExecutablePath C:\proxy-config-build\x86_64-pc-windows-gnu\release\proxy-config.exe -RuntimeLicensesPath build\first-release\gnu-runtime-licenses.txt -RuntimeDirectory build\release-runtime -ArchivePath release\proxy-config-2.1.0-windows-x64.zip
+$asset = Get-Item .\release\proxy-config-2.1.0-windows-x64.zip
 $digest = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath .\release\SHA256SUMS.txt -Value ($digest + '  ' + $asset.Name) -Encoding ASCII
 ```

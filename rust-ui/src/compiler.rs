@@ -1100,6 +1100,47 @@ pub fn dependency_edges(workspace: &Value) -> Vec<(String, String)> {
     unique(edges)
 }
 
+/// Evaluate an unsaved group with the same eligibility logic as generation.
+/// Never return provider payloads or endpoints to the dialog.
+pub(crate) fn draft_candidates(workspace: &Value, id: &str) -> (usize, Vec<String>, Vec<String>) {
+    let problems = structure_issues(workspace);
+    if !problems.is_empty() {
+        return (
+            0,
+            vec![],
+            problems
+                .iter()
+                .map(|e| text(e, "message").to_owned())
+                .collect(),
+        );
+    }
+    let Some(index) = array(&workspace["groups"])
+        .iter()
+        .position(|g| text(g, "id") == id)
+    else {
+        return (0, vec![], vec!["未找到当前组，请重新打开编辑器。".into()]);
+    };
+    let ctx = Context::new(workspace);
+    let eligible = &ctx.eligible[index];
+    let name = safe_display(text(&workspace["groups"][index], "name"));
+    let warnings = validate_context(&ctx)
+        .iter()
+        .filter(|e| text(e, "group") == name || text(e, "code") == "group_reference_cycle")
+        .map(|e| match text(e, "code") {
+            "group_reference_cycle" => "存在循环，请移除相互引用或更换前置。".into(),
+            _ => text(e, "message").to_owned(),
+        })
+        .collect();
+    (
+        eligible.len(),
+        eligible
+            .iter()
+            .take(4)
+            .map(|i| safe_display(text(&ctx.records[*i], "name")))
+            .collect(),
+        warnings,
+    )
+}
 pub fn preview_groups(workspace: &Value) -> Value {
     let malformed = structure_issues(workspace);
     if !malformed.is_empty() {

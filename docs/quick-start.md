@@ -4,12 +4,12 @@ Proxy Config 将多个订阅来源、本地 YAML 和独立节点整理为可导�
 
 ## 准备与启动
 
-支持 Windows x64。前往 [Releases](https://github.com/Leestars21/proxy-config/releases)，下载 `proxy-config-2.0.0-windows-x64.zip` 与 `SHA256SUMS.txt`。
+支持 Windows x64。前往 [Releases](https://github.com/Leestars21/proxy-config/releases)，下载 `proxy-config-2.1.0-windows-x64.zip` 与 `SHA256SUMS.txt`。
 
 可以在下载目录打开 PowerShell，计算 ZIP 的校验值，并与 `SHA256SUMS.txt` 中的同名条目比较：
 
 ```powershell
-Get-FileHash .\proxy-config-2.0.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\proxy-config-2.1.0-windows-x64.zip -Algorithm SHA256
 ```
 
 将 ZIP 解压到可写目录，双击其中的 `ProxyConfig.exe`。便携版运行不需要安装 Python 或 Rust；应用不附带代理内核和 GeoDB，配置校验与检测所需资源由你准备。
@@ -60,6 +60,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-rust.ps1
 
 来源发生变化后，执行更新、重新生成校验和导出，再在客户端使用新文件。Rust 版当前采用手动更新；来源编辑器中的“更新周期”不表示已运行定时刷新任务。
 
-便携版默认 Rust 工作区位于 EXE 旁的 `data/proxy-config-rust/`，最终配置默认位于旁边的 `output/`；从源码树启动时使用项目目录。可用 `--data-dir` 指定工作区，当前路径显示在“设置”中。更新便携版前先退出应用并保留工作区及导出文件。不要把真实工作区、草稿、历史和导出配置提交到 Git 或发给 AI 模型。加密范围与备份限制见[数据与隐私](privacy.md)。
+便携版默认 Rust 工作区位于 EXE 旁的 `data/proxy-config-rust/`，最终配置默认位于旁边的 `output/`；从源码树启动时使用项目目录。可用 `--data-dir` 指定工作区，当前路径显示在“设置 → 本地工作区”中。更新便携版前先退出应用并保留工作区及导出文件。不要把真实工作区、草稿、历史和导出配置提交到 Git 或发给 AI 模型。加密范围与备份限制见[数据与隐私](privacy.md)。
 
 导出按钮不可用、节点缺失或客户端加载失败时，见[使用与排错](usage.md)。
