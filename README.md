@@ -27,17 +27,27 @@ Proxy Config 是 Windows 桌面订阅管理工具。你可以合并多个来源�
 
 ## 获取与启动
 
-源码仓库已公开，尚未提供正式 Release 安装包。项目许可证待确定；公开可见不代表已授予开源许可。你可以按照以下步骤从源码构建 Windows x64 桌面版。
+Windows x64 便携版从 [Releases](https://github.com/Leestars21/proxy-config/releases) 下载，也可以从源码构建。
+
+下载 `proxy-config-2.0.0-windows-x64.zip` 和 `SHA256SUMS.txt`，核对校验值后解压到可写目录，双击其中的 `ProxyConfig.exe`。便携版运行不需要 Python 或 Rust 工具链；配置校验和连接检测仍需你已安装的兼容内核。详细步骤见[快速上手](docs/quick-start.md)。
+
+项目代码采用 [MIT](LICENSE) 许可证。第三方代码、字体和构建组件保留各自的许可，见[第三方许可声明](THIRD_PARTY_NOTICES.md)。
+
+<details>
+<summary>从源码构建</summary>
 
 先安装 [Rust MSVC 工具链](https://www.rust-lang.org/tools/install) 和 [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)，然后在仓库根目录打开 PowerShell：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-rust.ps1 -Action build
+python .\scripts\collect-third-party-licenses.py
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-rust.ps1
 .\start-rust.cmd
 ```
 
-构建与打包后，启动文件位于 `dist/ProxyConfigRust/ProxyConfig.exe`。Rust 桌面版运行时不需要 Python。环境准备、演示模式及构建排错见[开发说明](docs/development.md)。
+构建与打包后，启动文件位于 `dist/ProxyConfigRust/ProxyConfig.exe`。以上为 MSVC 开发入口；正式便携包使用 GNU/MinGW 构建，步骤见[开发说明](docs/development.md)。许可清单生成使用 Python 3.10 或更新版本，Rust 桌面版运行时不需要 Python。
+
+</details>
 
 ## 第一次使用
 

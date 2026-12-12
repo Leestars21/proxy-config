@@ -4,25 +4,43 @@ Proxy Config 将多个订阅来源、本地 YAML 和独立节点整理为可导�
 
 ## 准备与启动
 
-目前没有正式 Release 安装包，需要从源码构建。支持环境为 Windows x64；先安装 Rust 的 MSVC 工具链、Visual Studio C++ Build Tools 和 Windows SDK。详细依赖见[开发与构建](development.md)。
+支持 Windows x64。前往 [Releases](https://github.com/Leestars21/proxy-config/releases)，下载 `proxy-config-2.0.0-windows-x64.zip` 与 `SHA256SUMS.txt`。
+
+可以在下载目录打开 PowerShell，计算 ZIP 的校验值，并与 `SHA256SUMS.txt` 中的同名条目比较：
+
+```powershell
+Get-FileHash .\proxy-config-2.0.0-windows-x64.zip -Algorithm SHA256
+```
+
+将 ZIP 解压到可写目录，双击其中的 `ProxyConfig.exe`。便携版运行不需要安装 Python 或 Rust；应用不附带代理内核和 GeoDB，配置校验与检测所需资源由你准备。
+
+<details>
+<summary>从源码构建</summary>
+
+先安装 Rust 的 MSVC 工具链、Visual Studio C++ Build Tools 和 Windows SDK。详细依赖见[开发与构建](development.md)。
 
 在仓库根目录打开 PowerShell：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-rust.ps1 -Action build
+python .\scripts\collect-third-party-licenses.py
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-rust.ps1
 .\start-rust.cmd
 ```
 
-启动入口使用 `dist/ProxyConfigRust/ProxyConfig.exe`。Rust 桌面版运行不需要 Python。
+启动入口使用 `dist/ProxyConfigRust/ProxyConfig.exe`。许可清单生成使用 Python 3.10 或更新版本，Rust 桌面版运行不需要 Python。
+
+</details>
 
 想先了解界面，可以在独立目录中运行虚构演示：
 
 ```powershell
-.\dist\ProxyConfigRust\ProxyConfig.exe --demo --data-dir .\build\demo\data
+.\ProxyConfig.exe --demo --data-dir .\demo\data
 ```
 
 演示模式使用虚构节点，不发送订阅或路径检测请求。演示数据不能用于实际代理连接。
+
+上述命令在便携版解压目录运行；源码构建时将 EXE 路径换为 `.\dist\ProxyConfigRust\ProxyConfig.exe`。`--data-dir` 用于单独保存演示工作区。
 
 ## 导出第一份配置
 
@@ -42,6 +60,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-rust.ps1
 
 来源发生变化后，执行更新、重新生成校验和导出，再在客户端使用新文件。Rust 版当前采用手动更新；来源编辑器中的“更新周期”不表示已运行定时刷新任务。
 
-默认 Rust 工作区位于项目 `data/proxy-config-rust/`；独立运行目录则以 EXE 附近的工作区为默认值。可用 `--data-dir` 指定目录，当前路径显示在“设置”中。不要把真实工作区、草稿、历史和导出配置提交到 Git 或发给 AI 模型。加密范围与备份限制见[数据与隐私](privacy.md)。
+便携版默认 Rust 工作区位于 EXE 旁的 `data/proxy-config-rust/`，最终配置默认位于旁边的 `output/`；从源码树启动时使用项目目录。可用 `--data-dir` 指定工作区，当前路径显示在“设置”中。更新便携版前先退出应用并保留工作区及导出文件。不要把真实工作区、草稿、历史和导出配置提交到 Git 或发给 AI 模型。加密范围与备份限制见[数据与隐私](privacy.md)。
 
 导出按钮不可用、节点缺失或客户端加载失败时，见[使用与排错](usage.md)。
