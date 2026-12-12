@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用与排错
+    url: https://github.com/Leestars21/proxy-config/blob/main/docs/usage.md
+    about: 先检查生成、导出、目标内核和客户端加载流程。
+  - name: 安全说明
+    url: https://github.com/Leestars21/proxy-config/blob/main/SECURITY.md
+    about: 不要在问题反馈中公开真实凭据或私人数据。

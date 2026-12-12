@@ -1,0 +1,4 @@
+PyYAML>=6.0
+requests>=2.32
+psutil>=6.0
+pywin32>=306; sys_platform == 'win32'

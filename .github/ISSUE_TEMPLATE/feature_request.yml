@@ -1,0 +1,26 @@
+name: 改进建议
+description: 描述具体使用场景与希望改善的行为
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: 请描述使用场景，不要提供真实订阅、私人配置或账户信息。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景与问题
+      description: 当前操作哪里困难，对哪些使用者有影响？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望的行为
+      description: 描述预期操作和结果，可以附虚构示例。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 已尝试的方法
+      description: 如有现成操作或替代方式，请简要说明。

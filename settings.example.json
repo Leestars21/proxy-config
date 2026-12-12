@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "fictional-airport-a",
+      "name": "虚构机场甲",
+      "enabled": true,
+      "kind": "url",
+      "url": "https://subscription.example.invalid/fictional-subscription",
+      "interval": 3600,
+      "provider_mode": "auto"
+    },
+    {
+      "id": "fictional-local-nodes",
+      "name": "虚构本地节点",
+      "enabled": true,
+      "kind": "file",
+      "path": "examples/fictional-nodes.yaml",
+      "interval": 3600,
+      "provider_mode": "auto"
+    }
+  ],
+  "provider_updates": {
+    "mode": "native-http",
+    "interval": 3600,
+    "download_proxy": "DIRECT"
+  },
+  "display": {
+    "compact_names": true
+  },
+  "require_verified_exit": true,
+  "front": {
+    "include_sources": [],
+    "exclude_ids": []
+  },
+  "overrides": {},
+  "tests": {
+    "url": "https://www.gstatic.com/generate_204",
+    "interval": 300,
+    "tolerance": 50,
+    "timeout": 5000
+  },
+  "business_defaults": {
+    "AI 服务": "日本链式代理",
+    "Google 服务": "统一代理",
+    "国内流量": "DIRECT"
+  },
+  "user_rules": []
+}

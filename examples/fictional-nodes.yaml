@@ -1,0 +1,14 @@
+# Fictional documentation data. These nodes do not provide a working proxy.
+proxies:
+  - name: 演示日本 01
+    type: ss
+    server: jp.example.invalid
+    port: 443
+    cipher: aes-128-gcm
+    password: fictional-demo-password
+  - name: 演示美国 01
+    type: ss
+    server: us.example.invalid
+    port: 443
+    cipher: aes-128-gcm
+    password: fictional-demo-password
