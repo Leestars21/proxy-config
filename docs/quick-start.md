@@ -14,6 +14,8 @@ Get-FileHash .\proxy-config-2.1.0-windows-x64.zip -Algorithm SHA256
 
 将 ZIP 解压到可写目录，双击其中的 `ProxyConfig.exe`。便携版运行不需要安装 Python 或 Rust；应用不附带代理内核和 GeoDB，配置校验与检测所需资源由你准备。
 
+从源码运行 Rust 桌面版，请先按下方步骤构建并打包，再运行仓库根目录的 `start-rust.cmd`。源码根目录的 `start.cmd` 打开旧版数字菜单，`start-ui.cmd` 打开旧版 Python 桌面版，详见[旧版工具](legacy.md)。
+
 <details>
 <summary>从源码构建</summary>
 
